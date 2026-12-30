@@ -17,9 +17,23 @@ jobs:
 
       - name: Prepare web files (www)
         run: |
-          # 仓库里放的是 UwU 解压后的文件（index.html 在根目录或某个子文件夹都行）
-          INDEX_PATH=$(find . -name index.html -not -path './node_modules/*' -not -path './ios/*' -not -path './www/*' | head -n 1)
-          [ -z "$INDEX_PATH" ] && { echo "::error::仓库里没找到 index.html"; exit 1; }
+          brew install unar
+          # 仓库里可以直接放 UwU 解压后的文件，也可以直接放 zip / rar 压缩包（会自动解压，套娃也行）
+          find_index() { find "$1" -name index.html -not -path '*/node_modules/*' -not -path './ios/*' -not -path './www/*' -not -path '*/__MACOSX/*' | head -n 1; }
+          INDEX_PATH=$(find_index .)
+          if [ -z "$INDEX_PATH" ]; then
+            mkdir -p temp_src
+            find . -maxdepth 1 -type f \( -iname '*.zip' -o -iname '*.rar' -o -iname '*.7z' \) -print0 | while IFS= read -r -d '' A; do
+              echo "解压: $A"
+              unar -f -o temp_src "$A" || true
+            done
+            # 压缩包里再套压缩包
+            find temp_src -maxdepth 4 -type f \( -iname '*.zip' -o -iname '*.rar' \) -print0 | while IFS= read -r -d '' A; do
+              unar -f -o temp_src/inner "$A" || true
+            done
+            INDEX_PATH=$(find_index temp_src)
+          fi
+          [ -z "$INDEX_PATH" ] && { echo "::error::仓库里和压缩包里都没找到 index.html"; ls -la; exit 1; }
           WEB_ROOT=$(dirname "$INDEX_PATH")
           echo "网页根目录: $WEB_ROOT"
           mkdir -p www
