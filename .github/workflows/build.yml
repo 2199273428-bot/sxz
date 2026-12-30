@@ -43,6 +43,34 @@ jobs:
           sed -i '' 's/serviceWorker/disabledServiceWorker/g' www/index.html
           ls www | head -30
 
+      - name: Localize CDN libraries (faster launch, works offline)
+        run: |
+          # 把 index.html 里的外部 CDN 脚本在构建时下载进 App，启动时不再等网络，白屏会大幅缩短
+          python3 - << 'PY'
+          import re, subprocess, os
+          libs = [
+            ("https://cdn.jsdelivr.net/npm/dexie@3.2.4/dist/dexie.min.js", "dexie.min.js"),
+            ("https://cdn.jsdelivr.net/npm/dompurify@2.3.8/dist/purify.min.js", "purify.min.js"),
+            ("https://cdn.jsdelivr.net/npm/sortablejs@latest/Sortable.min.js", "Sortable.min.js"),
+            ("https://cdn.bootcdn.net/ajax/libs/html2canvas/1.4.1/html2canvas.min.js", "html2canvas.min.js"),
+            ("https://unpkg.com/mammoth@1.4.21/mammoth.browser.min.js", "mammoth.browser.min.js"),
+          ]
+          os.makedirs("www/libs", exist_ok=True)
+          p = "www/index.html"
+          html = open(p, encoding="utf-8").read()
+          for url, name in libs:
+              dst = "www/libs/" + name
+              subprocess.run(["curl", "-fsSL", "--retry", "3", "-A", "Mozilla/5.0", "-o", dst, url])
+              if os.path.exists(dst) and os.path.getsize(dst) > 2000:
+                  html = html.replace(url, "libs/" + name)
+                  print("本地化:", name, os.path.getsize(dst))
+              else:
+                  print("::warning::下载失败，保留在线地址:", url)
+          # Google 字体：App 里直接去掉（国内会卡很久），用系统字体
+          html = re.sub(r'<link[^>]*fonts\.(?:googleapis|gstatic)\.com[^>]*>', '', html)
+          open(p, "w", encoding="utf-8").write(html)
+          PY
+
       - name: Initialize Capacitor iOS Project
         run: |
           npm init -y
