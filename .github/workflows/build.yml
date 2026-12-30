@@ -1,0 +1,87 @@
+name: Build UwU IPA
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Prepare web files (www)
+        run: |
+          # 仓库里放的是 UwU 解压后的文件（index.html 在根目录或某个子文件夹都行）
+          INDEX_PATH=$(find . -name index.html -not -path './node_modules/*' -not -path './ios/*' -not -path './www/*' | head -n 1)
+          [ -z "$INDEX_PATH" ] && { echo "::error::仓库里没找到 index.html"; exit 1; }
+          WEB_ROOT=$(dirname "$INDEX_PATH")
+          echo "网页根目录: $WEB_ROOT"
+          mkdir -p www
+          cp -R "$WEB_ROOT"/. www/
+          # App 里不需要 PWA 的 service worker / 托管配置
+          rm -rf www/sw.js www/_redirects www/package-lock.json www/.git
+          sed -i '' 's/serviceWorker/disabledServiceWorker/g' www/index.html
+          ls www | head -30
+
+      - name: Initialize Capacitor iOS Project
+        run: |
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/ios@6 @capacitor/keyboard@6
+          cat << 'JSON' > capacitor.config.json
+          {
+            "appId": "com.custom.uwu",
+            "appName": "Morri：",
+            "webDir": "www",
+            "backgroundColor": "#ffffff",
+            "server": { "iosScheme": "http" },
+            "plugins": {
+              "CapacitorHttp": { "enabled": true },
+              "Keyboard": { "resize": "none", "hideFormAccessoryBar": true }
+            }
+          }
+          JSON
+          npx cap add ios
+          npx cap sync ios
+
+      - name: Allow HTTP networking
+        run: |
+          # 信件 / MCP / 自建 API 可能是 http 地址，放开网络限制
+          PLIST="ios/App/App/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsArbitraryLoads bool true" "$PLIST" || true
+
+      - name: Custom App Icon (optional)
+        run: |
+          # 仓库根目录放一张 app-icon.png（1024x1024 方形）即可；没有就用默认图标
+          SRC=$(find . -maxdepth 1 -type f \( -iname 'app-icon.png' -o -iname 'app-icon.jpg' -o -iname 'app-icon.jpeg' \) | head -1)
+          if [ -z "$SRC" ]; then echo "::warning::没找到 app-icon.png，使用默认图标"; exit 0; fi
+          ICONSET="ios/App/App/Assets.xcassets/AppIcon.appiconset"
+          sips -s format jpeg -z 1024 1024 "$SRC" --out /tmp/icon-flat.jpg   # 去透明通道
+          sips -s format png /tmp/icon-flat.jpg --out /tmp/icon-1024.png
+          for f in "$ICONSET"/*.png; do [ -f "$f" ] && cp /tmp/icon-1024.png "$f"; done
+
+      - name: Build Unsigned IPA
+        run: |
+          cd ios/App
+          xcodebuild -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/App.xcarchive \
+            archive CODE_SIGNING_ALLOWED=NO
+          mkdir -p build/Payload
+          cp -R build/App.xcarchive/Products/Applications/App.app build/Payload/
+          cd build
+          zip -r UwU.ipa Payload
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: UwU-IPA
+          path: ios/App/build/UwU.ipa
